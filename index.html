@@ -1,0 +1,683 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Hisaab expense splitter</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2F4BD8">
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,750&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: ledger app — rail (Overview, Personal, groups) on the left, active view on the right; stacks on phones */
+:root{
+  --bg:#F3F5F8; --surface:#FFFFFF; --ink:#141A26; --muted:#5D6678; --line:#DCE1EA;
+  --accent:#2F4BD8; --accent-ink:#FFFFFF; --accent-soft:#E6EAFC;
+  --owe:#B83A26; --owe-soft:#FBE9E5; --get:#1C7A46; --get-soft:#E3F4EA;
+  --f-display:"Bricolage Grotesque", "Inter", system-ui, sans-serif;
+  --f-body:"Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono:"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0F131B; --surface:#171C27; --ink:#E8ECF4; --muted:#98A1B3; --line:#2A3142;
+  --accent:#7D92FF; --accent-ink:#0F131B; --accent-soft:#232C52;
+  --owe:#FF8A73; --owe-soft:#3A1F1A; --get:#5FD394; --get-soft:#173326; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0F131B; --surface:#171C27; --ink:#E8ECF4; --muted:#98A1B3; --line:#2A3142;
+  --accent:#7D92FF; --accent-ink:#0F131B; --accent-soft:#232C52;
+  --owe:#FF8A73; --owe-soft:#3A1F1A; --get:#5FD394; --get-soft:#173326; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5}
+.wrap{max-width:1120px;margin:0 auto;padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:20px}
+header.top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{font-family:var(--f-display);font-weight:750;font-size:30px;letter-spacing:-.02em;margin:0}
+.brand span{color:var(--accent)}
+.tag{color:var(--muted);font-size:13px}
+.note{font-size:13px;padding:8px 12px;border-radius:8px;background:var(--accent-soft);color:var(--ink)}
+.note[data-kind="warn"]{background:var(--owe-soft)}
+.layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:760px){.layout{grid-template-columns:minmax(0,1fr)}}
+.rail{display:flex;flex-direction:column;gap:6px;min-width:0}
+.label{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.glist{display:flex;flex-direction:column;gap:4px}
+@media (max-width:760px){.glist{flex-direction:row;overflow-x:auto;padding-bottom:4px}}
+.gbtn{all:unset;cursor:pointer;padding:9px 12px;border-radius:8px;display:flex;justify-content:space-between;gap:8px;white-space:nowrap}
+.gbtn:hover{background:var(--surface)}
+.gbtn[aria-current="true"]{background:var(--surface);box-shadow:inset 3px 0 0 var(--accent);font-weight:600}
+.gbtn:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.gbtn small{color:var(--muted);font-weight:400}
+.railsep{height:8px}
+button.btn{font:inherit;font-weight:600;font-size:14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:8px 14px;cursor:pointer}
+button.btn:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.ghost{background:transparent;border-color:transparent;color:var(--muted);padding:6px 8px}
+button.ghost:hover{color:var(--owe)}
+button.link{all:unset;cursor:pointer;color:var(--accent);font-weight:600;font-size:13px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.main{display:flex;flex-direction:column;gap:18px;min-width:0}
+.ghead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.gname{font-family:var(--f-display);font-weight:750;font-size:26px;margin:0;letter-spacing:-.01em;text-wrap:balance}
+.members{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center}
+.chip{font-size:13px;padding:3px 10px;border-radius:999px;background:var(--surface);border:1px solid var(--line)}
+.chip.me{border-color:var(--accent);background:var(--accent-soft);font-weight:600}
+.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.bal{padding:10px 12px;border-radius:10px;background:var(--bg);display:flex;flex-direction:column;gap:2px}
+.bal.me{box-shadow:inset 0 0 0 2px var(--accent)}
+.bal .who{font-weight:600;font-size:14px}
+.amt{font-family:var(--f-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.bal .amt{font-size:16px}
+.pos{color:var(--get)} .neg{color:var(--owe)} .zero{color:var(--muted)}
+.settle{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.srow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
+.entries{display:flex;flex-direction:column}
+.month{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:14px 0 6px;display:flex;justify-content:space-between;gap:8px}
+.erow{display:grid;grid-template-columns:52px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.date{text-align:center;line-height:1.1;color:var(--muted);font-size:12px}
+.date b{display:block;font-family:var(--f-display);font-size:20px;color:var(--ink)}
+.edesc{font-weight:600;overflow-wrap:anywhere}
+.esub{font-size:13px;color:var(--muted)}
+.erow.pay .edesc{font-weight:500;color:var(--muted)}
+.empty{color:var(--muted);text-align:center;padding:28px 12px}
+.empty h3{font-family:var(--f-display);color:var(--ink);margin:0 0 6px;font-size:20px}
+/* overview */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:4px}
+.tile.total{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.tile.total .label{color:var(--accent-ink);opacity:.85}
+.tile .big{font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-size:24px;font-weight:500}
+.tile .tag{font-size:12px}
+.tile.total .tag{color:var(--accent-ink);opacity:.85}
+.tablewrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:520px}
+th,td{text-align:right;padding:9px 8px;border-top:1px solid var(--line);font-size:14px}
+th{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);border-top:0}
+th:first-child,td:first-child{text-align:left}
+tfoot td{font-weight:600;border-top:2px solid var(--line)}
+.bars{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.bar{display:grid;grid-template-columns:110px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px}
+.track{height:10px;border-radius:5px;background:var(--bg);overflow:hidden}
+.fill{height:100%;background:var(--accent);border-radius:5px}
+/* forms */
+.sheet{border:2px solid var(--accent)}
+.sheet h3{font-family:var(--f-display);margin:0 0 12px;font-size:19px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--muted)}
+input,select{font:inherit;font-size:15px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-width:0}
+select.inline{width:auto;padding:5px 8px;font-size:14px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.seg button{font:inherit;font-size:13px;border:0;background:transparent;color:var(--ink);padding:6px 12px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.splits{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.sp{display:grid;grid-template-columns:auto minmax(0,1fr) 120px;gap:10px;align-items:center}
+.sp input[type=checkbox]{width:18px;height:18px}
+.sp .share{text-align:right;font-family:var(--f-mono);font-size:14px;color:var(--muted)}
+.formfoot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+.err{color:var(--owe);font-size:13px;min-height:1em}
+.userbar{display:flex;align-items:center;gap:10px;font-size:14px}
+.userbar b{font-weight:600}
+.login{max-width:420px;margin:24px auto;display:flex;flex-direction:column;gap:14px}
+.login h2{font-family:var(--f-display);font-size:24px;margin:0}
+.login form{display:flex;flex-direction:column;gap:10px}
+.login .or{text-align:center;color:var(--muted);font-size:13px}
+.login .row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.gbig{display:flex;align-items:center;justify-content:center;gap:10px;width:100%}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;max-width:calc(100% - 32px)}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <h1 class="brand">Hisaab<span>.</span></h1>
+    <div class="userbar" id="userbar" hidden><span class="tag">Signed in as</span> <b id="whoami"></b> <button class="btn" id="signOutBtn" type="button">Sign out</button></div>
+  </header>
+  <div id="note" class="note" hidden></div>
+  <div id="boot" class="tag">Loading…</div>
+  <section class="panel login" id="login" hidden>
+    <h2>Sign in to Hisaab</h2>
+    <div class="tag">Track your own spending and split bills with friends. Your groups sync across all your devices.</div>
+    <button class="btn gbig" id="googleBtn" type="button">Continue with Google</button>
+    <div class="or">or use email</div>
+    <form id="emailForm">
+      <label class="f" for="lName" id="nameRow" hidden>Your name<input id="lName" autocomplete="name" placeholder="Dinesh"></label>
+      <label class="f" for="lEmail">Email<input id="lEmail" type="email" autocomplete="email" required></label>
+      <label class="f" for="lPass">Password<input id="lPass" type="password" autocomplete="current-password" minlength="6" required></label>
+      <button class="btn primary" id="emailBtn" type="submit">Sign in</button>
+    </form>
+    <div class="row"><button class="link" id="modeBtn" type="button">New here? Create an account</button><button class="link" id="resetBtn" type="button">Forgot password</button></div>
+    <div class="err" id="loginErr" role="alert"></div>
+  </section>
+  <div class="layout" id="app" hidden>
+    <nav class="rail" aria-label="Sections">
+      <div class="glist" id="views"></div>
+      <div class="railsep"></div>
+      <div class="label">Groups</div>
+      <div class="glist" id="glist"></div>
+      <button class="btn" id="newGroupBtn" type="button">+ New group</button>
+    </nav>
+    <main class="main" id="main"></main>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(function(){
+"use strict";
+// ---------- helpers ----------
+function h(tag, attrs){
+  var el=document.createElement(tag);
+  if(attrs) for(var k in attrs){var v=attrs[k]; if(v==null||v===false) continue;
+    if(k==="text") el.textContent=v; else if(k==="class") el.className=v;
+    else if(k.slice(0,2)==="on") el.addEventListener(k.slice(2),v); else el.setAttribute(k,v===true?"":v);}
+  for(var i=2;i<arguments.length;i++){var c=arguments[i]; if(c==null||c===false) continue;
+    if(Array.isArray(c)) c.forEach(function(x){ if(x!=null&&x!==false) el.append(x.nodeType?x:String(x)); }); else el.append(c.nodeType?c:String(c));}
+  return el;
+}
+var CUR="₹";
+var CATS=["Food","Groceries","Travel","Shopping","Bills","Rent","Health","Entertainment","Education","Other"];
+function fmt(p){var neg=p<0; p=Math.abs(Math.round(p)); var r=Math.floor(p/100), s=String(p%100).padStart(2,"0");
+  return (neg?"-":"")+CUR+r.toLocaleString("en-IN")+(s==="00"?"":"."+s);}
+function toPaise(str){var n=Number(String(str).replace(/,/g,"").trim()); if(!isFinite(n)||n<=0) return null; return Math.round(n*100);}
+function uid(){var a=new Uint8Array(12); (window.crypto||window.msCrypto).getRandomValues(a); var s=Date.now().toString(36); for(var i=0;i<a.length;i++) s+=(a[i]%36).toString(36); return s;}
+function today(){var d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function thisMonth(){return today().slice(0,7);}
+var toastT; function toast(msg){var t=document.getElementById("toast"); t.textContent=msg; t.hidden=false; clearTimeout(toastT); toastT=setTimeout(function(){t.hidden=true;},3200);}
+function note(msg,kind){var n=document.getElementById("note"); if(!msg){n.hidden=true;return;} n.textContent=msg; n.dataset.kind=kind||""; n.hidden=false;}
+function writeErr(e){
+  var c=String((e&&(e.code||e.message))||"").toUpperCase();
+  if(c.indexOf("PERMISSION")>=0) toast("Not allowed to save. Check the Hisaab database rules in Firebase.");
+  else toast("Couldn't save. Check your connection and try again.");
+}
+function lsGet(k,d){try{var r=localStorage.getItem(k); return r?JSON.parse(r):d;}catch(e){return d;}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+
+// ---------- Firebase stores ----------
+// Realtime Database layout (all under /hisaab):
+//   groups/{gid}        {name, members[], createdAt, owner, access:{uid:true}}
+//   expenses/{gid}/{id} group entries
+//   userGroups/{uid}/{gid} true   (which groups each person has)
+//   personal/{uid}/{id} private expenses   settings/{uid} {me:{gid:name}}
+function listOf(v){return Object.keys(v||{}).map(function(k){return Object.assign({id:k},v[k]);});}
+function fbGroupStore(db,user){
+  var root=db.ref("hisaab"), ug=root.child("userGroups/"+user.uid), cache={}, live={}, cb=null, ids={};
+  function emit(){ var ready=Object.keys(ids).every(function(id){return id in cache;});
+    cb&&cb(Object.keys(cache).filter(function(id){return cache[id];}).map(function(id){return Object.assign({id:id},cache[id]);}),ready); }
+  function drop(id){ if(live[id]){root.child("groups/"+id).off("value",live[id]); delete live[id];} cache[id]=null; }
+  return {
+    subGroups:function(f){ cb=f;
+      var timer=setTimeout(function(){note("Can't reach the database yet. Check your connection.","warn");},10000);
+      ug.on("value",function(s){ clearTimeout(timer); note(null); ids=s.val()||{};
+        Object.keys(live).forEach(function(id){ if(!ids[id]){ drop(id); delete cache[id]; } });
+        Object.keys(ids).forEach(function(id){ if(live[id]) return;
+          live[id]=root.child("groups/"+id).on("value",function(gs){ var v=gs.val();
+              if(v&&v.name){ var mem=v.members||[]; if(!Array.isArray(mem)) mem=Object.keys(mem).map(function(k){return mem[k];});
+                cache[id]={name:v.name,members:mem,createdAt:v.createdAt||0,owner:v.owner||null}; }
+              else { cache[id]=null; ug.child(id).remove(); }
+              emit(); },
+            function(){ delete live[id]; cache[id]=null; ug.child(id).remove(); emit(); });
+        });
+        emit();
+      },function(){ clearTimeout(timer); note("Couldn't load your groups. Check the database rules in Firebase.","warn"); });
+    },
+    subExpenses:function(gid,f){ var ref=root.child("expenses/"+gid);
+      var h1=ref.on("value",function(s){f(listOf(s.val()));},function(){});
+      return function(){ref.off("value",h1);}; },
+    saveGroup:function(id,g){
+      if(cache[id]) return root.child("groups/"+id).update({name:g.name,members:g.members});
+      var body=Object.assign({},g,{owner:user.uid,access:{}}); body.access[user.uid]=true;
+      return root.child("groups/"+id).set(body).then(function(){return ug.child(id).set(true);}); },
+    deleteGroup:function(id){ return root.child("expenses/"+id).remove().then(function(){return root.child("groups/"+id).remove();}).then(function(){return ug.child(id).remove();}); },
+    saveEntry:function(gid,id,e){ return root.child("expenses/"+gid+"/"+id).set(e); },
+    deleteEntry:function(gid,id){ return root.child("expenses/"+gid+"/"+id).remove(); },
+    join:function(gid){
+      if(!/^[A-Za-z0-9_-]{8,40}$/.test(gid)) return Promise.resolve(null);
+      return root.child("groups/"+gid+"/access/"+user.uid).set(true)
+        .then(function(){ return root.child("groups/"+gid+"/name").once("value"); })
+        .then(function(s){ if(!s.exists()){ return root.child("groups/"+gid).remove().then(function(){return null;}); }
+          return ug.child(gid).set(true).then(function(){return s.val();}); });
+    }
+  };
+}
+function fbPersonalStore(db,user){
+  var pref=db.ref("hisaab/personal/"+user.uid), sref=db.ref("hisaab/settings/"+user.uid), items=[], settings={me:{}}, cb=null;
+  function emit(){cb&&cb(items,settings);}
+  return {
+    private:true,
+    sub:function(f){ cb=f;
+      pref.on("value",function(s){items=listOf(s.val()); emit();},function(){note("Couldn't load your personal expenses.","warn");});
+      sref.on("value",function(s){settings=Object.assign({me:{}},s.val()||{}); emit();}); },
+    save:function(id,e){return pref.child(id).set(e);},
+    remove:function(id){return pref.child(id).remove();},
+    saveSettings:function(s){return sref.set(s);}
+  };
+}
+
+// ---------- state ----------
+var gstore=null, pstore=null, subs={};
+var state={view:"overview",groups:[],gid:null,all:{},loaded:false,sheet:null,personal:[],settings:{me:{}},period:"month"};
+var saved=lsGet("hisaab-nav",{}); if(saved.view) state.view=saved.view; if(saved.gid) state.gid=saved.gid; if(saved.period) state.period=saved.period;
+function saveNav(){lsSet("hisaab-nav",{view:state.view,gid:state.gid,period:state.period});}
+function group(){return state.groups.find(function(g){return g.id===state.gid;})||null;}
+function entriesOf(gid){return state.all[gid]||[];}
+function meIn(g){var m=(state.settings.me||{})[g.id]; return m&&(g.members||[]).indexOf(m)>=0?m:null;}
+function inPeriod(date){return state.period==="all"||(date||"").slice(0,7)===thisMonth();}
+
+function balances(g,entries){
+  var net={}; (g.members||[]).forEach(function(m){net[m]=0;});
+  entries.forEach(function(e){ net[e.paidBy]=(net[e.paidBy]||0)+e.amount;
+    for(var k in e.split){ net[k]=(net[k]||0)-e.split[k]; }});
+  return net;
+}
+function settlePlan(net){
+  var cr=[],dr=[]; for(var k in net){ if(net[k]>0) cr.push([k,net[k]]); else if(net[k]<0) dr.push([k,-net[k]]); }
+  cr.sort(function(a,b){return b[1]-a[1];}); dr.sort(function(a,b){return b[1]-a[1];});
+  var out=[],i=0,j=0;
+  while(i<dr.length&&j<cr.length){var x=Math.min(dr[i][1],cr[j][1]); if(x>0) out.push({from:dr[i][0],to:cr[j][0],amount:x});
+    dr[i][1]-=x; cr[j][1]-=x; if(dr[i][1]===0) i++; if(cr[j][1]===0) j++;}
+  return out;
+}
+function groupStats(g){
+  var me=meIn(g), total=0, share=0, paid=0;
+  entriesOf(g.id).forEach(function(e){ if(e.kind==="payment"||!inPeriod(e.date)) return;
+    total+=e.amount; if(me){ share+=(e.split&&e.split[me])||0; if(e.paidBy===me) paid+=e.amount; }});
+  var bal=me?(balances(g,entriesOf(g.id))[me]||0):null;
+  return {me:me,total:total,share:share,paid:paid,bal:bal};
+}
+
+// ---------- subscriptions to every group's entries ----------
+function syncSubs(){
+  var ids={}; state.groups.forEach(function(g){ids[g.id]=1;});
+  Object.keys(subs).forEach(function(id){ if(!ids[id]){subs[id](); delete subs[id]; delete state.all[id];} });
+  state.groups.forEach(function(g){ if(!subs[g.id]) subs[g.id]=gstore.subExpenses(g.id,function(list){state.all[g.id]=list; renderMain();}); });
+}
+
+// ---------- render: rail ----------
+function go(view,gid){ state.view=view; if(gid!==undefined) state.gid=gid; state.sheet=null; saveNav(); renderRail(); renderMain(); }
+function renderRail(){
+  var v=document.getElementById("views"); v.replaceChildren(
+    h("button",{class:"gbtn",type:"button","aria-current":String(state.view==="overview"),onclick:function(){go("overview");}},h("span",{text:"Overview"})),
+    h("button",{class:"gbtn",type:"button","aria-current":String(state.view==="personal"),onclick:function(){go("personal");}},h("span",{text:"My expenses"}),h("small",{text:"private"})));
+  var gl=document.getElementById("glist"); gl.replaceChildren();
+  var sorted=state.groups.slice().sort(function(a,b){return (b.createdAt||0)-(a.createdAt||0);});
+  if(!sorted.length) gl.append(h("div",{class:"tag",text:state.loaded?"No groups yet.":"Loading…"}));
+  sorted.forEach(function(g){
+    gl.append(h("button",{class:"gbtn",type:"button","aria-current":String(state.view==="group"&&g.id===state.gid),onclick:function(){go("group",g.id);}},
+      h("span",{text:g.name}), h("small",{text:(g.members||[]).length+" people"})));
+  });
+}
+
+// ---------- render: main ----------
+function periodSeg(){
+  var seg=h("div",{class:"seg",role:"group","aria-label":"Period"});
+  [["month","This month"],["all","All time"]].forEach(function(p){seg.append(h("button",{type:"button","aria-pressed":String(state.period===p[0]),text:p[1],
+    onclick:function(){state.period=p[0]; saveNav(); renderMain();}}));});
+  return seg;
+}
+function keepSheet(main,kids,build){
+  var ex=main.querySelector(".sheet[data-sheet]");
+  if(ex&&ex.dataset.sheet===state.sheet) kids.push(ex); else if(state.sheet&&build) kids.push(build());
+}
+function renderMain(){
+  var main=document.getElementById("main");
+  if(state.sheet==="group"){ if(!main.querySelector(".sheet[data-sheet=group]")) main.replaceChildren(groupSheet(state.sheetGroup)); return; }
+  if(state.view==="personal") return renderPersonal(main);
+  if(state.view==="group"&&group()) return renderGroup(main,group());
+  return renderOverview(main);
+}
+
+function renderOverview(main){
+  var mine=state.personal.filter(function(p){return inPeriod(p.date);});
+  var personalTotal=mine.reduce(function(s,p){return s+p.amount;},0);
+  var stats=state.groups.map(function(g){return {g:g,s:groupStats(g)};});
+  var groupShare=stats.reduce(function(s,x){return s+x.s.share;},0);
+  var groupAll=stats.reduce(function(s,x){return s+x.s.total;},0);
+  var net=stats.reduce(function(s,x){return s+(x.s.bal||0);},0);
+  var unset=stats.filter(function(x){return !x.s.me;}).length;
+  var periodWord=state.period==="month"?new Date().toLocaleDateString("en-IN",{month:"long",year:"numeric"}):"All time";
+
+  var head=h("div",{class:"ghead"},h("div",null,h("h2",{class:"gname",text:"Overview"}),h("div",{class:"tag",text:periodWord})),
+    h("div",{class:"actions"},periodSeg(),h("button",{class:"btn primary",type:"button",onclick:function(){go("personal"); state.sheet="personal"; renderMain(); focusSheet();},text:"Add my expense"})));
+
+  var tiles=h("div",{class:"tiles"},
+    h("div",{class:"tile"},h("span",{class:"label",text:"My own spending"}),h("span",{class:"big",text:fmt(personalTotal)}),h("span",{class:"tag",text:mine.length+" personal "+(mine.length===1?"entry":"entries")})),
+    h("div",{class:"tile"},h("span",{class:"label",text:"My share in groups"}),h("span",{class:"big",text:fmt(groupShare)}),h("span",{class:"tag",text:"What I actually consumed across "+state.groups.length+" "+(state.groups.length===1?"group":"groups")})),
+    h("div",{class:"tile total"},h("span",{class:"label",text:"My total spending"}),h("span",{class:"big",text:fmt(personalTotal+groupShare)}),h("span",{class:"tag",text:"Own + group share"})),
+    h("div",{class:"tile"},h("span",{class:"label",text:"Group balance"}),h("span",{class:"big "+(net>0?"pos":net<0?"neg":"zero"),text:net>0?"+"+fmt(net):fmt(net)}),h("span",{class:"tag",text:net>0?"Friends owe you overall":net<0?"You owe overall":"All square"})));
+
+  var gp=h("section",{class:"panel"},h("div",{class:"label",text:"Groups"}));
+  if(!state.groups.length) gp.append(h("div",{class:"empty"},h("p",{text:"No groups yet. Create one to split bills with friends."})));
+  else{
+    var tb=h("tbody");
+    stats.forEach(function(x){
+      tb.append(h("tr",null,
+        h("td",null,h("button",{class:"link",type:"button",onclick:function(){go("group",x.g.id);},text:x.g.name})),
+        h("td",{class:"amt",text:fmt(x.s.total)}),
+        x.s.me?h("td",{class:"amt",text:fmt(x.s.share)}):h("td",{colspan:"3"},h("button",{class:"link",type:"button",onclick:function(){go("group",x.g.id);},text:"Choose which member is you"})),
+        x.s.me?h("td",{class:"amt",text:fmt(x.s.paid)}):null,
+        x.s.me?h("td",{class:"amt "+(x.s.bal>0?"pos":x.s.bal<0?"neg":"zero"),text:x.s.bal>0?"gets "+fmt(x.s.bal):x.s.bal<0?"owes "+fmt(-x.s.bal):"settled"}):null));
+    });
+    gp.append(h("div",{class:"tablewrap"},h("table",null,
+      h("thead",null,h("tr",null,h("th",{text:"Group"}),h("th",{text:"Group spent"}),h("th",{text:"My share"}),h("th",{text:"I paid"}),h("th",{text:"Balance"}))),
+      tb,
+      h("tfoot",null,h("tr",null,h("td",{text:"All groups"}),h("td",{class:"amt",text:fmt(groupAll)}),h("td",{class:"amt",text:fmt(groupShare)}),
+        h("td",{class:"amt",text:fmt(stats.reduce(function(s,x){return s+x.s.paid;},0))}),h("td",{class:"amt "+(net>0?"pos":net<0?"neg":"zero"),text:net>0?"gets "+fmt(net):net<0?"owes "+fmt(-net):"settled"}))))));
+    gp.append(h("div",{class:"tag",style:"margin-top:8px",text:"Group spent, My share and I paid follow the period above. Balance is all time."+(unset?" Pick yourself in each group to count your share.":"")}));
+  }
+
+  var cats={}; mine.forEach(function(p){cats[p.category||"Other"]=(cats[p.category||"Other"]||0)+p.amount;});
+  var ck=Object.keys(cats).sort(function(a,b){return cats[b]-cats[a];}), max=ck.length?cats[ck[0]]:1;
+  var cp=h("section",{class:"panel"},h("div",{class:"label",text:"My own spending by category"}));
+  if(!ck.length) cp.append(h("div",{class:"empty"},h("p",{text:"Nothing logged for this period. Add where you spent money under My expenses."})));
+  else cp.append(h("div",{class:"bars"},ck.map(function(c){return h("div",{class:"bar"},h("span",{text:c}),h("div",{class:"track"},h("div",{class:"fill",style:"width:"+Math.max(2,Math.round(cats[c]/max*100))+"%"})),h("span",{class:"amt",text:fmt(cats[c])}));})));
+
+  main.replaceChildren(head,tiles,gp,cp);
+}
+
+function renderPersonal(main){
+  var list=state.personal.slice().sort(function(a,b){return (b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0);});
+  var shown=list.filter(function(p){return inPeriod(p.date);});
+  var total=shown.reduce(function(s,p){return s+p.amount;},0);
+  var head=h("div",{class:"ghead"},
+    h("div",null,h("h2",{class:"gname",text:"My expenses"}),
+      h("div",{class:"tag",text:(pstore&&pstore.private?"Only you can see these. ":"Saved in this browser only. ")+fmt(total)+(state.period==="month"?" this month":" in total")})),
+    h("div",{class:"actions"},periodSeg(),h("button",{class:"btn primary",type:"button",onclick:function(){state.sheet="personal"; renderMain(); focusSheet();},text:"Add expense"})));
+  var panel=h("section",{class:"panel"},h("div",{class:"label",text:"Where I spent"}));
+  if(!shown.length) panel.append(h("div",{class:"empty"},h("p",{text:"No personal expenses for this period. Tap Add expense to log where you spent money."})));
+  var box=h("div",{class:"entries"}), lastM="", monthTotals={};
+  shown.forEach(function(p){var k=(p.date||"").slice(0,7); monthTotals[k]=(monthTotals[k]||0)+p.amount;});
+  shown.forEach(function(p){
+    var d=new Date((p.date||today())+"T00:00:00"), mk=(p.date||"").slice(0,7);
+    if(mk!==lastM){box.append(h("div",{class:"month"},h("span",{text:d.toLocaleDateString("en-IN",{month:"long",year:"numeric"})}),h("span",{class:"amt",text:fmt(monthTotals[mk])}))); lastM=mk;}
+    box.append(h("div",{class:"erow"},
+      h("div",{class:"date"},h("b",{text:d.getDate()}),d.toLocaleDateString("en-IN",{month:"short"})),
+      h("div",{style:"min-width:0"},h("div",{class:"edesc",text:p.place}),h("div",{class:"esub",text:(p.category||"Other")+(p.note?" · "+p.note:"")})),
+      h("div",{class:"amt",text:fmt(p.amount)}),
+      h("button",{class:"btn ghost",type:"button","aria-label":"Delete entry",title:"Delete",onclick:function(ev){armDelete(ev.currentTarget,function(){return pstore.remove(p.id);});},text:"✕"})));
+  });
+  panel.append(box);
+  var kids=[head]; keepSheet(main,kids,personalSheet); kids.push(panel);
+  main.replaceChildren.apply(main,kids);
+}
+
+function renderGroup(main,g){
+  var entries=entriesOf(g.id), me=meIn(g);
+  var net=balances(g,entries), plan=settlePlan(net);
+  var total=entries.filter(function(e){return e.kind!=="payment";}).reduce(function(s,e){return s+e.amount;},0);
+  var meSel=h("select",{class:"inline",id:"me-"+g.id,"aria-label":"Which member are you",onchange:function(ev){
+      var s=JSON.parse(JSON.stringify(state.settings||{me:{}})); s.me=s.me||{}; if(ev.target.value) s.me[g.id]=ev.target.value; else delete s.me[g.id];
+      pstore.saveSettings(s).then(function(){toast("Saved");},writeErr);}},
+    h("option",{value:"",text:"Not set"}),(g.members||[]).map(function(m){return h("option",{value:m,text:m,selected:m===me});}));
+  var st=groupStats(g);
+  var head=h("div",{class:"ghead"},
+    h("div",null,h("h2",{class:"gname",text:g.name}),
+      h("div",{class:"members"},(g.members||[]).map(function(m){return h("span",{class:"chip"+(m===me?" me":""),text:m+(m===me?" (you)":"")});})),
+      h("div",{class:"members"},h("span",{class:"tag",text:"I am"}),meSel)),
+    h("div",{class:"actions"},
+      h("button",{class:"btn primary",type:"button",onclick:function(){state.sheet="expense"; renderMain(); focusSheet();},text:"Add expense"}),
+      h("button",{class:"btn",type:"button",onclick:function(){state.sheet="payment"; renderMain(); focusSheet();},text:"Record payment"}),
+      h("button",{class:"btn",type:"button",onclick:function(){copyInvite(g);},text:"Invite friends"}),
+      h("button",{class:"btn",type:"button",onclick:function(){openGroupSheet(g);},text:"Edit group"})));
+
+  var tiles=h("div",{class:"tiles"},
+    h("div",{class:"tile"},h("span",{class:"label",text:"Group spent, all time"}),h("span",{class:"big",text:fmt(total)})),
+    h("div",{class:"tile"},h("span",{class:"label",text:"My share, all time"}),h("span",{class:"big",text:me?fmt(entries.reduce(function(s,e){return s+(e.kind==="payment"?0:((e.split&&e.split[me])||0));},0)):"—"}),h("span",{class:"tag",text:me?"Your part of the bills":"Choose who you are above"})),
+    h("div",{class:"tile"},h("span",{class:"label",text:"I paid, all time"}),h("span",{class:"big",text:me?fmt(entries.reduce(function(s,e){return s+(e.kind!=="payment"&&e.paidBy===me?e.amount:0);},0)):"—"})));
+
+  var balPanel=h("section",{class:"panel"},h("div",{class:"label",text:"Balances"}),
+    h("div",{class:"sum",style:"margin-top:10px"},(g.members||[]).map(function(m){var v=net[m]||0;
+      return h("div",{class:"bal"+(m===me?" me":"")},h("span",{class:"who",text:m+(m===me?" (you)":"")}),
+        h("span",{class:"amt "+(v>0?"pos":v<0?"neg":"zero"),text:v>0?"gets "+fmt(v):v<0?"owes "+fmt(-v):"settled"}));})),
+    h("div",{class:"settle"},
+      h("div",{class:"label",style:"margin-top:4px",text:plan.length?"Settle up":"All settled up"}),
+      plan.map(function(p){return h("div",{class:"srow"},
+        h("span",null,h("b",{text:p.from})," pays ",h("b",{text:p.to})," ",h("span",{class:"amt",text:fmt(p.amount)})),
+        h("button",{class:"btn",type:"button",onclick:function(){savePayment(p.from,p.to,p.amount,today());},text:"Mark as paid"}));})));
+
+  var list=entries.slice().sort(function(a,b){return (b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0);});
+  var ep=h("section",{class:"panel"},h("div",{class:"label",text:"Activity"}));
+  if(!list.length) ep.append(h("div",{class:"empty"},h("p",{text:"No expenses yet. Tap Add expense to log the first bill."})));
+  var box=h("div",{class:"entries"}), lastM="";
+  list.forEach(function(e){
+    var d=new Date((e.date||today())+"T00:00:00"), mk=d.toLocaleDateString("en-IN",{month:"long",year:"numeric"});
+    if(mk!==lastM){box.append(h("div",{class:"month",text:mk})); lastM=mk;}
+    var isPay=e.kind==="payment", to=Object.keys(e.split||{})[0], parts=Object.keys(e.split||{});
+    var mineTxt=me&&!isPay&&e.split&&e.split[me]?" · your share "+fmt(e.split[me]):"";
+    box.append(h("div",{class:"erow"+(isPay?" pay":"")},
+      h("div",{class:"date"},h("b",{text:d.getDate()}),d.toLocaleDateString("en-IN",{month:"short"})),
+      h("div",{style:"min-width:0"},
+        h("div",{class:"edesc",text:isPay?e.paidBy+" paid "+to:e.desc}),
+        h("div",{class:"esub",text:isPay?"Settlement":e.paidBy+" paid · split "+(parts.length===(g.members||[]).length?"between everyone":"between "+parts.join(", "))+mineTxt})),
+      h("div",{class:"amt",text:fmt(e.amount)}),
+      h("button",{class:"btn ghost",type:"button","aria-label":"Delete entry",title:"Delete",onclick:function(ev){armDelete(ev.currentTarget,function(){return gstore.deleteEntry(g.id,e.id);});},text:"✕"})));
+  });
+  ep.append(box);
+
+  var kids=[head]; keepSheet(main,kids,function(){return entrySheet(g,state.sheet);}); kids.push(tiles,balPanel,ep);
+  main.replaceChildren.apply(main,kids);
+}
+
+function copyInvite(g){
+  var link=location.origin+location.pathname+"?join="+encodeURIComponent(g.id);
+  var shown=function(){note("Invite link for "+g.name+": "+link+"  (send it to your friends; they sign in and join)");};
+  if(navigator.share){ navigator.share({title:"Join "+g.name+" on Hisaab",text:"Track our shared expenses for "+g.name,url:link}).catch(function(){}); return; }
+  if(navigator.clipboard) navigator.clipboard.writeText(link).then(function(){toast("Invite link copied. Send it to your friends.");},shown); else shown();
+}
+function focusSheet(){var f=document.querySelector(".sheet input, .sheet select"); if(f) f.focus();}
+function closeSheet(){state.sheet=null; var s=document.querySelector(".sheet[data-sheet]"); if(s) s.remove(); renderMain();}
+function armDelete(btn,fn){
+  if(btn.dataset.armed){ fn().then(function(){toast("Entry deleted");},writeErr); return; }
+  btn.dataset.armed="1"; btn.textContent="Delete?"; btn.style.color="var(--owe)";
+  setTimeout(function(){ if(btn.isConnected){delete btn.dataset.armed; btn.textContent="✕"; btn.style.color="";}},3000);
+}
+
+// ---------- personal sheet ----------
+function personalSheet(){
+  var err=h("div",{class:"err"});
+  var place=h("input",{id:"p-place",placeholder:"Starbucks, Big Bazaar, Uber, electricity bill…",maxlength:"80"});
+  var amt=h("input",{id:"p-amount",inputmode:"decimal",placeholder:"0.00",autocomplete:"off"});
+  var cat=h("select",{id:"p-cat"},CATS.map(function(c){return h("option",{value:c,text:c});}));
+  var date=h("input",{id:"p-date",type:"date",value:today()});
+  var nt=h("input",{id:"p-note",placeholder:"Optional",maxlength:"120"});
+  return h("form",{class:"panel sheet","data-sheet":"personal",onsubmit:function(ev){ev.preventDefault();
+      var pl=place.value.trim(); if(!pl){err.textContent="Say where you spent the money."; return;}
+      var p=toPaise(amt.value); if(!p){err.textContent="Enter an amount above zero."; return;}
+      pstore.save("p-"+uid(),{place:pl,amount:p,category:cat.value,date:date.value||today(),note:nt.value.trim(),createdAt:Date.now()})
+        .then(function(){toast("Added "+pl); closeSheet();},writeErr);}},
+    h("h3",{text:"Add my expense"}),
+    h("div",{class:"grid2"},h("label",{class:"f",for:"p-place"},"Where I spent",place),h("label",{class:"f",for:"p-amount"},"Amount ("+CUR+")",amt),
+      h("label",{class:"f",for:"p-cat"},"Category",cat),h("label",{class:"f",for:"p-date"},"Date",date),h("label",{class:"f",for:"p-note"},"Note",nt)),
+    h("div",{class:"formfoot"},err,h("div",{class:"actions"},
+      h("button",{class:"btn",type:"button",onclick:closeSheet,text:"Cancel"}),h("button",{class:"btn primary",type:"submit",text:"Add expense"}))));
+}
+
+// ---------- group sheet ----------
+function openGroupSheet(g){state.sheet="group"; state.sheetGroup=g; document.getElementById("main").replaceChildren(); renderMain(); focusSheet();}
+function groupSheet(g){
+  var members=g?(g.members||[]).slice():[state.myName||"Me"];
+  var name=h("input",{id:"g-name",placeholder:"Goa trip, Flat 4B, Friday dinner",value:g?g.name:""});
+  var mlist=h("div",{class:"members"});
+  var add=h("input",{id:"g-member",placeholder:"Friend's name, then Enter"});
+  var err=h("div",{class:"err"});
+  var used={}; if(g) entriesOf(g.id).forEach(function(e){used[e.paidBy]=1; for(var k in e.split) used[k]=1;});
+  function draw(){mlist.replaceChildren.apply(mlist,members.map(function(m,i){
+    return h("span",{class:"chip"},m," ",used[m]?null:h("button",{class:"btn ghost",type:"button","aria-label":"Remove "+m,style:"padding:0 2px",onclick:function(){members.splice(i,1);draw();},text:"✕"}));}));}
+  function addM(){var v=add.value.trim(); if(!v) return; if(members.some(function(m){return m.toLowerCase()===v.toLowerCase();})){err.textContent=v+" is already in the group."; return;}
+    members.push(v.slice(0,40)); add.value=""; err.textContent=""; draw(); add.focus();}
+  add.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();addM();}});
+  draw();
+  function done(){state.sheet=null; document.getElementById("main").replaceChildren();}
+  var del=g?h("button",{class:"btn ghost",type:"button",text:"Delete group",onclick:function(ev){
+    var b=ev.currentTarget; if(!b.dataset.armed){b.dataset.armed="1";b.textContent="Tap again to delete";return;}
+    gstore.deleteGroup(g.id).then(function(){done(); go("overview",null); toast("Group deleted");},writeErr);}}):h("span");
+  return h("form",{class:"panel sheet","data-sheet":"group",onsubmit:function(ev){ev.preventDefault();
+      addM(); var n=name.value.trim();
+      if(!n){err.textContent="Give the group a name."; return;}
+      if(members.length<2){err.textContent="Add at least one friend. A group can be just you and one other person."; return;}
+      var id=g?g.id:uid();
+      gstore.saveGroup(id,{name:n.slice(0,60),members:members,createdAt:g?g.createdAt:Date.now()}).then(function(){
+        if(!g&&state.myName&&members.indexOf(state.myName)>=0){ var s=JSON.parse(JSON.stringify(state.settings||{me:{}})); s.me=s.me||{}; s.me[id]=state.myName; pstore.saveSettings(s); }
+        done(); toast(g?"Group updated":"Group created"); go("group",id);},writeErr);}},
+    h("h3",{text:g?"Edit group":"New group"}),
+    h("div",{class:"grid2"},h("label",{class:"f",for:"g-name"},"Group name",name),
+      h("label",{class:"f",for:"g-member"},"Add friends",h("div",{style:"display:flex;gap:6px"},add,h("button",{class:"btn",type:"button",onclick:addM,text:"Add"})))),
+    h("div",{class:"label",style:"margin-top:12px",text:"People in this group"}), mlist,
+    g?h("div",{class:"tag",style:"margin-top:6px",text:"People with entries can't be removed."}):null,
+    err,
+    h("div",{class:"formfoot"},del,h("div",{class:"actions"},
+      h("button",{class:"btn",type:"button",onclick:function(){done(); renderMain();},text:"Cancel"}),
+      h("button",{class:"btn primary",type:"submit",text:g?"Save":"Create group"}))));
+}
+
+// ---------- entry sheet ----------
+function savePayment(from,to,amount,date){
+  var split={}; split[to]=amount;
+  return gstore.saveEntry(state.gid,uid(),{kind:"payment",desc:"Payment",amount:amount,paidBy:from,split:split,date:date,createdAt:Date.now()})
+    .then(function(){toast(from+" paid "+to+" "+fmt(amount));},writeErr);
+}
+function entrySheet(g,kind){
+  var M=g.members||[], me=meIn(g), err=h("div",{class:"err"});
+  var payer=h("select",{id:"e-payer"},M.map(function(m){return h("option",{value:m,text:m,selected:m===me});}));
+  var amt=h("input",{id:"e-amount",inputmode:"decimal",placeholder:"0.00",autocomplete:"off"});
+  var date=h("input",{id:"e-date",type:"date",value:today()});
+  if(kind==="payment"){
+    var to=h("select",{id:"e-to"},M.map(function(m,i){return h("option",{value:m,text:m,selected:m!==payer.value&&i===(M[0]===payer.value?1:0)});}));
+    return h("form",{class:"panel sheet","data-sheet":"payment",onsubmit:function(ev){ev.preventDefault();
+        var p=toPaise(amt.value); if(!p){err.textContent="Enter an amount above zero."; return;}
+        if(payer.value===to.value){err.textContent="Pick two different people."; return;}
+        savePayment(payer.value,to.value,p,date.value||today()).then(closeSheet);}},
+      h("h3",{text:"Record a payment"}),
+      h("div",{class:"grid2"},h("label",{class:"f",for:"e-payer"},"Who paid",payer),h("label",{class:"f",for:"e-to"},"Paid to",to),
+        h("label",{class:"f",for:"e-amount"},"Amount ("+CUR+")",amt),h("label",{class:"f",for:"e-date"},"Date",date)),
+      h("div",{class:"formfoot"},err,h("div",{class:"actions"},
+        h("button",{class:"btn",type:"button",onclick:closeSheet,text:"Cancel"}),h("button",{class:"btn primary",type:"submit",text:"Save payment"}))));
+  }
+  var desc=h("input",{id:"e-desc",placeholder:"Dinner at Toit, cab to airport…",maxlength:"80"});
+  var mode="equal", rows=h("div",{class:"splits"});
+  var seg=h("div",{class:"seg",role:"group","aria-label":"Split type"});
+  ["equal","exact"].forEach(function(mo){seg.append(h("button",{type:"button","aria-pressed":String(mo===mode),text:mo==="equal"?"Split equally":"Exact amounts",
+    onclick:function(){mode=mo; seg.querySelectorAll("button").forEach(function(b,i){b.setAttribute("aria-pressed",String(["equal","exact"][i]===mode));}); drawRows();}}));});
+  var checks={}, exacts={}, shareEls={};
+  M.forEach(function(m,i){checks[m]=h("input",{type:"checkbox",id:"e-c-"+i,checked:true,onchange:preview});
+    exacts[m]=h("input",{id:"e-x-"+i,inputmode:"decimal",placeholder:"0",oninput:preview,"aria-label":m+"'s share"});});
+  function drawRows(){rows.replaceChildren.apply(rows,M.map(function(m,i){
+    shareEls[m]=h("span",{class:"share"});
+    return h("div",{class:"sp"},mode==="equal"?checks[m]:h("span"),h("label",{for:mode==="equal"?"e-c-"+i:"e-x-"+i,text:m}),mode==="equal"?shareEls[m]:exacts[m]);})); preview();}
+  function compute(){
+    var total=toPaise(amt.value); if(!total) return {error:"Enter an amount above zero."};
+    var split={};
+    if(mode==="equal"){var who=M.filter(function(m){return checks[m].checked;}); if(!who.length) return {error:"Pick at least one person to split with."};
+      var base=Math.floor(total/who.length), rem=total-base*who.length; who.forEach(function(m,i){split[m]=base+(i<rem?1:0);});}
+    else{var sum=0; M.forEach(function(m){var v=exacts[m].value.trim(); if(!v) return; var p=toPaise(v); if(p){split[m]=p; sum+=p;}});
+      if(sum!==total) return {error:"Shares add up to "+fmt(sum)+", but the bill is "+fmt(total)+"."};}
+    return {total:total,split:split};
+  }
+  function preview(){var r=compute(); if(mode==="equal") M.forEach(function(m){shareEls[m]&&(shareEls[m].textContent=r.split&&r.split[m]?fmt(r.split[m]):"—");});}
+  amt.addEventListener("input",preview);
+  drawRows();
+  return h("form",{class:"panel sheet","data-sheet":"expense",onsubmit:function(ev){ev.preventDefault();
+      var d=desc.value.trim(); if(!d){err.textContent="Say what the expense was for."; return;}
+      var r=compute(); if(r.error){err.textContent=r.error; return;}
+      gstore.saveEntry(g.id,uid(),{kind:"expense",desc:d,amount:r.total,paidBy:payer.value,split:r.split,date:date.value||today(),createdAt:Date.now()})
+        .then(function(){toast("Added "+d); closeSheet();},writeErr);}},
+    h("h3",{text:"Add a group expense"}),
+    h("div",{class:"grid2"},h("label",{class:"f",for:"e-desc"},"Description",desc),h("label",{class:"f",for:"e-amount"},"Amount ("+CUR+")",amt),
+      h("label",{class:"f",for:"e-payer"},"Paid by",payer),h("label",{class:"f",for:"e-date"},"Date",date)),
+    h("div",{style:"margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"},h("div",{class:"label",text:"Split between"}),seg),
+    rows,
+    h("div",{class:"formfoot"},err,h("div",{class:"actions"},
+      h("button",{class:"btn",type:"button",onclick:closeSheet,text:"Cancel"}),h("button",{class:"btn primary",type:"submit",text:"Add expense"}))));
+}
+
+// ---------- boot ----------
+document.getElementById("newGroupBtn").addEventListener("click",function(){openGroupSheet(null);});
+function start(gs,ps){
+  gstore=gs; pstore=ps;
+  pstore.sub(function(items,settings){state.personal=items; state.settings=settings||{me:{}}; renderMain();});
+  gstore.subGroups(function(list,confirmed){
+    state.groups=list; if(confirmed!==false) state.loaded=true;
+    if(state.view==="group"&&!group()&&state.loaded&&!state.sheet){state.view="overview"; saveNav();}
+    syncSubs(); renderRail(); renderMain();
+  });
+}
+
+// ---------- Firebase setup ----------
+var firebaseConfig={
+  apiKey:"AIzaSyCwO_7qrIVGfOEyr_AO4pdWFarbIS8NJu0",
+  authDomain:"lecture-tracker-b5c05.firebaseapp.com",
+  databaseURL:"https://lecture-tracker-b5c05-default-rtdb.firebaseio.com",
+  projectId:"lecture-tracker-b5c05",
+  storageBucket:"lecture-tracker-b5c05.firebasestorage.app",
+  messagingSenderId:"28681883773",
+  appId:"1:28681883773:web:6e17b3ea4d00cd118ce114"
+};
+if(!window.firebase){ document.getElementById("login").hidden=false; document.getElementById("loginErr").textContent="Couldn't load Firebase. Check your internet connection and reload."; return; }
+firebase.initializeApp(firebaseConfig);
+var auth=firebase.auth(), fdb=firebase.database();
+var params=new URLSearchParams(location.search), pendingJoin=params.get("join");
+if(pendingJoin) lsSet("hisaab-join",pendingJoin); else pendingJoin=lsGet("hisaab-join",null);
+
+function authMsg(e){
+  var c=(e&&e.code)||"";
+  if(c==="auth/invalid-credential"||c==="auth/wrong-password"||c==="auth/user-not-found"||c==="auth/invalid-login-credentials") return "Email or password is wrong.";
+  if(c==="auth/email-already-in-use") return "An account with this email already exists. Sign in instead.";
+  if(c==="auth/weak-password") return "Use a password of at least 6 characters.";
+  if(c==="auth/invalid-email") return "That email address doesn't look right.";
+  if(c==="auth/operation-not-allowed") return "This sign-in method is off. Turn it on in Firebase console > Authentication > Sign-in method.";
+  if(c==="auth/unauthorized-domain") return "This website isn't allowed to sign in yet. Add it in Firebase console > Authentication > Settings > Authorized domains.";
+  if(c==="auth/popup-closed-by-user"||c==="auth/cancelled-popup-request") return "";
+  return (e&&e.message)||"Sign-in failed. Try again.";
+}
+var loginErr=document.getElementById("loginErr"), signupMode=false;
+document.getElementById("googleBtn").addEventListener("click",function(){
+  loginErr.textContent="";
+  var prov=new firebase.auth.GoogleAuthProvider();
+  auth.signInWithPopup(prov).catch(function(e){
+    if(e&&(e.code==="auth/popup-blocked"||e.code==="auth/operation-not-supported-in-this-environment")) return auth.signInWithRedirect(prov);
+    loginErr.textContent=authMsg(e);
+  });
+});
+document.getElementById("modeBtn").addEventListener("click",function(){
+  signupMode=!signupMode;
+  document.getElementById("nameRow").hidden=!signupMode;
+  document.getElementById("emailBtn").textContent=signupMode?"Create account":"Sign in";
+  this.textContent=signupMode?"Have an account? Sign in":"New here? Create an account";
+  loginErr.textContent="";
+});
+document.getElementById("emailForm").addEventListener("submit",function(ev){
+  ev.preventDefault(); loginErr.textContent="";
+  var em=document.getElementById("lEmail").value.trim(), pw=document.getElementById("lPass").value, nm=document.getElementById("lName").value.trim();
+  if(signupMode&&!nm){loginErr.textContent="Enter your name. Friends will see it in groups."; return;}
+  var pr=signupMode?auth.createUserWithEmailAndPassword(em,pw).then(function(c){return c.user.updateProfile({displayName:nm}).then(function(){state.myName=nm; return c;});})
+                   :auth.signInWithEmailAndPassword(em,pw);
+  pr.catch(function(e){loginErr.textContent=authMsg(e);});
+});
+document.getElementById("resetBtn").addEventListener("click",function(){
+  var em=document.getElementById("lEmail").value.trim();
+  if(!em){loginErr.textContent="Type your email above, then tap Forgot password."; return;}
+  auth.sendPasswordResetEmail(em).then(function(){loginErr.textContent="Password reset email sent to "+em+".";},function(e){loginErr.textContent=authMsg(e);});
+});
+document.getElementById("signOutBtn").addEventListener("click",function(){ auth.signOut().then(function(){location.reload();}); });
+auth.getRedirectResult().catch(function(e){loginErr.textContent=authMsg(e);});
+
+var started=false;
+auth.onAuthStateChanged(function(u){
+  document.getElementById("boot").hidden=true;
+  if(!u){ document.getElementById("login").hidden=false; document.getElementById("app").hidden=true; document.getElementById("userbar").hidden=true; return; }
+  if(started) return; started=true;
+  state.myName=state.myName||u.displayName||(u.email||"Me").split("@")[0];
+  document.getElementById("login").hidden=true; document.getElementById("app").hidden=false; document.getElementById("userbar").hidden=false;
+  document.getElementById("whoami").textContent=state.myName;
+  var gs=fbGroupStore(fdb,u), ps=fbPersonalStore(fdb,u);
+  renderRail(); renderMain();
+  var j=pendingJoin; pendingJoin=null; try{localStorage.removeItem("hisaab-join");}catch(e){}
+  if(params.get("join")) history.replaceState(null,"",location.pathname);
+  var joined=j?gs.join(j).then(function(name){ if(name){ toast("You joined "+name); state.view="group"; state.gid=j; saveNav(); } else toast("That invite link isn't valid any more."); },function(){toast("Couldn't join that group. Ask your friend for a new invite link.");}):Promise.resolve();
+  joined.then(function(){ start(gs,ps); });
+});
+})();
+</script>
+
+</html>
